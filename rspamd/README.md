@@ -14,7 +14,7 @@ agent, or the public API.
 |---|---|---|
 | Sender domain, envelope | yes | yes |
 | Sender domain, From header | yes | when there is no envelope sender |
-| Connecting IP | no, the zone lists no addresses | off by default, API only |
+| Connecting IP | no, the zone lists no addresses | no |
 | **URLs in the message body** | one host per registered domain | up to `max_urls` hosts |
 | Separate symbol per category | yes | yes |
 | **Suspicious-but-not-listed verdict** | no | `VSPAM_SUSPICIOUS` |
@@ -211,7 +211,7 @@ mock standing in for the agent and the API. It needs nothing but Docker.
 ```
 
 It covers each category symbol, the unknown-category fold, the suspicious
-verdict, URL and client-IP lookups, the agent → API fallback, and that a
+verdict, URL lookups, the agent → API fallback, and that a
 message still passes when nothing is reachable. The DNSBL rule runs against a
 CoreDNS fixture, and the suite reads its query log to check that no IP address
 was asked. `KEEP=1` leaves the containers

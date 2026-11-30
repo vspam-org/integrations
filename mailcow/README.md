@@ -10,7 +10,7 @@ and no container, and you can have it running in about a minute.
 | Local caching | resolver's | BoltDB, 10 min TTL | BoltDB, with the agent |
 | Checks the sender's domain | yes | yes | yes |
 | Checks links in the message body | one host per registered domain | one host per registered domain | up to `max_urls` hosts |
-| Checks the connecting IP | no | no | off by default, API only |
+| Checks the connecting IP | no | no | no |
 | **Suspicious-but-not-listed verdict** | no | no | **yes** |
 | Reports what this server sees | no | yes | yes, with the agent |
 | Setup | 2 files | 3 files | 3 files |

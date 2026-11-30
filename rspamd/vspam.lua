@@ -46,7 +46,6 @@ local settings = {
 
   -- What to look up
   check_sender_domain = true,
-  check_client_ip = false,
   check_urls = true,
   max_urls = 10,
 
@@ -199,13 +198,6 @@ local function collect_iocs(task)
     local from = task:get_from('smtp') or task:get_from('mime')
     if from and from[1] and from[1].domain then
       add('domain', from[1].domain)
-    end
-  end
-
-  if settings.check_client_ip then
-    local ip = task:get_from_ip()
-    if ip and ip:is_valid() then
-      add('ip', tostring(ip))
     end
   end
 
@@ -444,8 +436,6 @@ local function check_via_agent(task, iocs)
   for _, entry in ipairs(iocs) do
     if entry.kind == 'domain' and not body.sender_domain then
       body.sender_domain = entry.value
-    elseif entry.kind == 'ip' and not body.client_ip then
-      body.client_ip = entry.value
     elseif entry.kind == 'url' then
       body.urls[#body.urls + 1] = entry.value
     end
