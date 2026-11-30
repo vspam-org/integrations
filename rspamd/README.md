@@ -5,14 +5,17 @@ IP and every URL in the body against vspam.org, and inserts one weighted symbol
 per message describing what was found.
 
 There is also a DNSBL-only path that needs no module at all — see
-[Which path](#which-path) below.
+[Which path](#which-path) below. The module does not use DNS: it asks the local
+agent, or the public API.
 
-## What you get that the DNSBL cannot give you
+## What you get over the DNSBL
 
 | | DNSBL (`local.d/rbl.conf`) | This module |
 |---|---|---|
-| Sender domain, connecting IP | yes | yes |
-| **URLs in the message body** | no | yes |
+| Sender domain, envelope | yes | yes |
+| Sender domain, From header | yes | when there is no envelope sender |
+| **Connecting IP** | no, the zone lists no addresses | yes |
+| **URLs in the message body** | one host per registered domain | up to `max_urls` hosts |
 | Separate symbol per category | yes | yes |
 | **Suspicious-but-not-listed verdict** | no | `VSPAM_SUSPICIOUS` |
 | **Reports what this server saw** | no | yes, with the agent |
@@ -135,10 +138,23 @@ either way.
 
 Run the module **or** the DNSBL, not both — the same finding would score twice.
 
-Use the DNSBL if you want the shortest possible setup and only care about the
-sender and the connecting IP: copy `../mailcow/rspamd/vspam.conf` to
-`local.d/rbl.conf` and you are done. Use the module if you want URLs in the
-body checked, the suspicious verdict, or the agent's cache and reporting.
+Use the DNSBL if you want the shortest possible setup: copy
+`../mailcow/rspamd/vspam.conf` to `local.d/rbl.conf` and merge
+`../mailcow/scores.conf` into `local.d/groups.conf`. Without the second file
+the symbols appear with no weight. Use the module if you want the connecting IP
+checked, the suspicious verdict, or the agent's cache and reporting.
+
+The DNSBL rule asks for the hosts of links and for the domains of the envelope
+sender and the From header. The zone lists domains and hosts, not IP addresses,
+so the rule sets `no_ip` and has no `from` or `received` check; if your
+`rbl.conf` has those for `dnsbl.vspam.org`, take them out. It also sets
+`url_full_hostname`: without it Rspamd asks for the registered domain, and a
+listing for `bad-user.example.net` would be asked as `example.net`. Rspamd still
+picks only one host per registered domain in a message.
+
+Keep `one_shot` and `max_score` from `scores.conf`. One listing can be seen on
+three surfaces, and Rspamd before 4.2.3 adds its weight once per surface: three
+times 6.0 is a reject on this list alone.
 
 If you do end up running both — say you already had the DNSBL and are trying
 the module alongside it — `local.d/composites.conf` in this directory collapses
@@ -196,7 +212,9 @@ mock standing in for the agent and the API. It needs nothing but Docker.
 
 It covers each category symbol, the unknown-category fold, the suspicious
 verdict, URL and client-IP lookups, the agent → API fallback, and that a
-message still passes when nothing is reachable. `KEEP=1` leaves the containers
+message still passes when nothing is reachable. The DNSBL rule runs against a
+CoreDNS fixture, and the suite reads its query log to check that no IP address
+was asked. `KEEP=1` leaves the containers
 up afterwards.
 
 `test/mock-vspam-server.py` implements both wire contracts and is derived from

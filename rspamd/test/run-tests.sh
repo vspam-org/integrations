@@ -6,10 +6,13 @@
 #   ./run-tests.sh              full run
 #   KEEP=1 ./run-tests.sh       leave the containers up afterwards for poking
 #
-# Three scenarios, each a config change plus an Rspamd restart:
+# Five scenarios, each a config change plus an Rspamd restart:
 #   A  agent answers            -> symbols come from the agent
 #   B  agent refused, API up    -> symbols come from the hash lookup
 #   C  both unreachable         -> VSPAM_FAIL, and the message still passes
+#   D  agent in cooldown        -> VSPAM_FAIL is still reported
+#   E  DNSBL rule, no module    -> symbols come from DNS, with CoreDNS standing
+#                                  in for dnsbl.vspam.org, and no IP is asked
 
 set -euo pipefail
 
@@ -23,9 +26,11 @@ RSPAMD_IMAGE="${RSPAMD_IMAGE:-rspamd/rspamd:latest}"
 RSPAMD_ENTRYPOINT="${RSPAMD_ENTRYPOINT:-}"
 RSPAMD_ARGS="${RSPAMD_ARGS:-}"
 PYTHON_IMAGE="${PYTHON_IMAGE:-python:3-alpine}"
+COREDNS_IMAGE="${COREDNS_IMAGE:-coredns/coredns:latest}"
 NET="vspam-rspamd-test"
 MOCK="vspam-mock"
 RSPAMD="vspam-rspamd"
+DNS="vspam-rspamd-dns"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="$(mktemp -d)"
@@ -35,10 +40,10 @@ fail=0
 
 cleanup() {
   if [ "${KEEP:-0}" != "1" ]; then
-    docker rm -f "$RSPAMD" "$MOCK" >/dev/null 2>&1 || true
+    docker rm -f "$RSPAMD" "$MOCK" "$DNS" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
   else
-    echo "KEEP=1: leaving $RSPAMD / $MOCK on network $NET, config in $WORK"
+    echo "KEEP=1: leaving $RSPAMD / $MOCK / $DNS on network $NET, config in $WORK"
     return
   fi
   rm -rf "$WORK"
@@ -47,7 +52,7 @@ trap cleanup EXIT
 
 # --- fixtures ---------------------------------------------------------------
 
-mkdir -p "$WORK/local.d" "$WORK/msg"
+mkdir -p "$WORK/local.d" "$WORK/msg" "$WORK/zones"
 
 cat >"$WORK/local.d/logging.inc" <<'EOF'
 level = "info";
@@ -124,10 +129,11 @@ start_rspamd() {
   return 1
 }
 
-# scan <message> [client-ip] -> rspamc symbols output
+# scan <message> [client-ip] [envelope-sender] -> rspamc symbols output
 scan() {
-  local msg="$1" ip="${2:-203.0.113.5}"
-  docker exec "$RSPAMD" rspamc -h localhost:11333 --ip "$ip" symbols "/msg/$msg" 2>&1
+  local msg="$1" ip="${2:-203.0.113.5}" from="${3:-}"
+  docker exec "$RSPAMD" rspamc -h localhost:11333 --ip "$ip" \
+    ${from:+--from "$from"} symbols "/msg/$msg" 2>&1
 }
 
 check() {
@@ -280,6 +286,111 @@ scan phishing-sender.eml >/dev/null
 # Second scan takes the cooldown path, which must still report the outage.
 d_out="$(scan phishing-sender.eml)"
 check "cooldown still reports the outage" "$d_out" VSPAM_FAIL VSPAM_PHISHING
+
+# --- scenario E: the DNSBL rule ---------------------------------------------
+#
+# Both module transports are unreachable here, so every RBL_VSPAM symbol comes
+# from the DNS rule.
+
+write_msg dnsbl-url-host.eml clean.example.org https://evil-user.shared.example.net/login
+write_msg dnsbl-url-parent.eml clean.example.org https://shared.example.net/index
+write_msg dnsbl-url-ip4.eml clean.example.org http://203.0.113.66/login
+write_msg dnsbl-url-ip6.eml clean.example.org "http://[2001:db8::66]/login"
+write_msg dnsbl-from-ip.eml 203.0.113.2
+write_msg dnsbl-from-literal.eml "[203.0.113.2]"
+write_msg dnsbl-everywhere.eml phish.example.net https://phish.example.net/login
+write_msg dnsbl-three.eml botnet.example.net https://phish.example.net/login
+
+cp "$HERE/../../spamassassin/test/dnsbl-zone-fixture.zone" "$WORK/zones/"
+cat >"$WORK/zones/Corefile" <<'EOF'
+dnsbl.vspam.org:53 {
+    file /zones/dnsbl-zone-fixture.zone
+    log
+    errors
+}
+.:53 {
+    template ANY ANY {
+        rcode NXDOMAIN
+    }
+    errors
+}
+EOF
+
+docker rm -f "$DNS" >/dev/null 2>&1 || true
+docker run -d --name "$DNS" --network "$NET" \
+  -v "$WORK/zones:/zones:ro" "$COREDNS_IMAGE" -conf /zones/Corefile >/dev/null
+sleep 2
+DNS_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$DNS")"
+
+cat >"$WORK/local.d/options.inc" <<EOF
+dns { nameserver = ["$DNS_IP"]; }
+EOF
+cp "$HERE/../../mailcow/rspamd/vspam.conf" "$WORK/local.d/rbl.conf"
+cp "$HERE/../../mailcow/scores.conf" "$WORK/local.d/groups.conf"
+write_config "http://127.0.0.1:9" "http://127.0.0.1:9"
+
+echo "scenario E: DNSBL rule"
+start_rspamd
+
+# A rule that fails to load takes every other RBL down with it, and configtest
+# still says "syntax OK", so look for the failure as well.
+out="$(docker exec "$RSPAMD" rspamadm configtest 2>&1)"
+if grep -q "syntax OK" <<<"$out" && ! grep -q "rbl.lua failed" <<<"$out"; then
+  printf '  ok   the RBL module loads with the rule\n'; pass=$((pass + 1))
+else
+  printf '  FAIL the RBL module does not load\n%s\n' "$(grep -E 'syntax|failed' <<<"$out")"; fail=$((fail + 1))
+fi
+
+IP="203.0.113.5"
+CLEAN="bounce@clean.example.org"
+check "clean message gets no symbol"      "$(scan clean.eml $IP $CLEAN)"              - RBL_VSPAM
+check "link, phishing"                    "$(scan phishing-url.eml $IP $CLEAN)"       RBL_VSPAM_PHISHING
+check "From header domain, botnet"        "$(scan botnet-sender.eml $IP $CLEAN)"      RBL_VSPAM_BOTNET
+check "envelope domain, malware"          "$(scan clean.eml $IP b@malware.example.net)" RBL_VSPAM_MALWARE
+check "tor is context, not a verdict"     "$(scan tor-sender.eml $IP $CLEAN)"         RBL_VSPAM_TOR RBL_VSPAM_SPAM
+check "exact host below a shared domain"  "$(scan dnsbl-url-host.eml $IP $CLEAN)"     RBL_VSPAM_PHISHING
+check "the shared domain itself is clean" "$(scan dnsbl-url-parent.eml $IP $CLEAN)"   - RBL_VSPAM
+
+# The fixture lists these addresses, so a lookup would also produce a symbol.
+check "connecting IPv4 is not a listing"  "$(scan clean.eml 203.0.113.66 $CLEAN)"     - RBL_VSPAM
+check "connecting IPv6 is not a listing"  "$(scan clean.eml 2001:db8::66 $CLEAN)"     - RBL_VSPAM
+check "IPv4 link is not a listing"        "$(scan dnsbl-url-ip4.eml $IP $CLEAN)"      - RBL_VSPAM
+check "IPv6 link is not a listing"        "$(scan dnsbl-url-ip6.eml $IP $CLEAN)"      - RBL_VSPAM
+check "bare IP as sender domain"          "$(scan dnsbl-from-ip.eml $IP b@203.0.113.2)" - RBL_VSPAM
+check "address literal as sender domain"  "$(scan dnsbl-from-literal.eml $IP 'b@[203.0.113.2]')" - RBL_VSPAM
+
+# One listing seen on every surface counts once.
+e_out="$(scan dnsbl-everywhere.eml $IP b@phish.example.net)"
+w="$(weight_of "$e_out" RBL_VSPAM_PHISHING)"
+if [ "$w" = "6.00" ]; then
+  printf '  ok   one listing counts once however many surfaces saw it\n'; pass=$((pass + 1))
+else
+  printf '  FAIL phishing weight was %s on three surfaces, wanted 6.00\n' "${w:-none}"; fail=$((fail + 1))
+fi
+
+# Three listings at once: 6 + 5 + 6 would reject on this list alone.
+e_out="$(scan dnsbl-three.eml $IP b@malware.example.net)"
+total="$(grep '^Symbol: RBL_VSPAM_' <<<"$e_out" | sed -n 's/.*(\([-0-9.]*\)).*/\1/p' | awk '{ s += $1 } END { printf "%.2f", s }' || true)"
+if [ "$total" = "6.00" ]; then
+  printf '  ok   three listings together stay at 6.00\n'; pass=$((pass + 1))
+else
+  printf '  FAIL three listings total %s, wanted 6.00\n' "${total:-none}"; fail=$((fail + 1))
+fi
+
+# What was really asked. The first check proves the log records queries, so
+# the second cannot pass on an empty log.
+queries="$(docker logs "$DNS" 2>&1 | sed -n 's/.*"[A-Z]* IN \([^ ]*\)\.dnsbl\.vspam\.org\. .*/\1/p' | sort -u)"
+if grep -qx 'phish\.example\.net' <<<"$queries"; then
+  printf '  ok   domain queries reach the zone\n'; pass=$((pass + 1))
+else
+  printf '  FAIL no domain query in the DNS log\n'; fail=$((fail + 1))
+fi
+ips="$(grep -E '^([0-9]+\.){3}[0-9]+$|^([0-9a-f]\.){31}[0-9a-f]$|[[]|:' <<<"$queries" || true)"
+if [ -z "$ips" ]; then
+  printf '  ok   no IP address was asked\n'; pass=$((pass + 1))
+else
+  printf '  FAIL IP addresses were asked:\n%s\n' "$ips"; fail=$((fail + 1))
+fi
 
 # --- result -----------------------------------------------------------------
 

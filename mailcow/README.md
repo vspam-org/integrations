@@ -8,8 +8,9 @@ and no container, and you can have it running in about a minute.
 | API key needed | no | free key | optional |
 | Extra container | no | one, ~4 MB | optional |
 | Local caching | resolver's | BoltDB, 10 min TTL | BoltDB, with the agent |
-| Checks the sender and connecting IP | yes | yes | yes |
-| **Checks links in the message body** | no | no | **yes** |
+| Checks the sender's domain | yes | yes | yes |
+| Checks links in the message body | one host per registered domain | one host per registered domain | up to `max_urls` hosts |
+| **Checks the connecting IP** | no | no | **yes** |
 | **Suspicious-but-not-listed verdict** | no | no | **yes** |
 | Reports what this server sees | no | yes | yes, with the agent |
 | Setup | 2 files | 3 files | 3 files |
@@ -35,10 +36,18 @@ docker compose restart rspamd-mailcow
 **If either file already exists, merge instead of overwriting** — mailcow ships
 its own entries in both, and replacing them will drop RBLs you are relying on.
 
+Take both files. `groups.conf` carries the weights and the two limits that keep
+one listing, seen on several surfaces, from being counted several times.
+
+If you installed this before, replace the old `vspam` block: it looked up the
+connecting IP, and `dnsbl.vspam.org` lists domains and hosts, not addresses.
+
 Verify:
 
 ```bash
-docker compose exec rspamd-mailcow rspamadm configtest
+docker compose exec rspamd-mailcow rspamadm configtest 2>&1 | grep -E 'syntax|failed'
+# only "syntax OK". A line "rbl.lua failed" means no RBL is running at all,
+# and it can appear together with "syntax OK".
 ```
 
 Then send yourself a test message and look for `RBL_VSPAM_*` in the Rspamd
@@ -79,8 +88,8 @@ the agent runs alongside it for caching and reporting.
 
 ## Path 3 — the Rspamd module
 
-Replaces the DNS lookups with a native module. It checks links in the message
-body, which the DNSBL cannot do at all, and carries vspam.org's
+Replaces the DNS lookups with a native module. It also checks the connecting
+IP, through the agent or the API, and carries vspam.org's
 suspicious-but-not-listed verdict, which a DNS return code has no way to
 express. Full description: [`../rspamd/README.md`](../rspamd/README.md).
 
