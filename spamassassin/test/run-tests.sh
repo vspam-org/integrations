@@ -71,8 +71,10 @@ EOF
 
 CLEAN_LINK="https://clean.example.org/hello"
 write_msg clean.eml         clean.example.org   clean.example.org   198.51.100.7 "$CLEAN_LINK"
-write_msg ip-spam.eml       clean.example.org   clean.example.org   203.0.113.66 "$CLEAN_LINK"
-write_msg ip-phish.eml      clean.example.org   clean.example.org   203.0.113.2  "$CLEAN_LINK"
+write_msg ip4-client.eml    clean.example.org   clean.example.org   203.0.113.66 "$CLEAN_LINK"
+write_msg ip6-client.eml    clean.example.org   clean.example.org   IPv6:2001:db8::66 "$CLEAN_LINK"
+write_msg ip4-link.eml      clean.example.org   clean.example.org   198.51.100.7 "http://203.0.113.66/login"
+write_msg ip4-literal.eml   "[203.0.113.2]"     "[203.0.113.2]"     198.51.100.7 "$CLEAN_LINK"
 write_msg env-malware.eml   malware.example.net clean.example.org   198.51.100.7 "$CLEAN_LINK"
 write_msg hdr-botnet.eml    clean.example.org   botnet.example.net  198.51.100.7 "$CLEAN_LINK"
 write_msg tor.eml           clean.example.org   tornode.example.net 198.51.100.7 "$CLEAN_LINK"
@@ -110,6 +112,7 @@ SA_VERSION_REV="$(echo "$SA_VERSION" | awk -F. '{ for (i = NF; i > 0; i--) print
 cat >"$WORK/zones/Corefile" <<'EOF'
 dnsbl.vspam.org:53 {
     file /zones/dnsbl-zone-fixture.zone
+    log
     errors
 }
 updates.vspam.test:53 {
@@ -216,8 +219,6 @@ expect() {
 
 echo "rules"
 expect "clean message fires nothing"          clean.eml           -
-expect "connecting IP, spam"                  ip-spam.eml         VSPAM_SPAM
-expect "connecting IP, phishing"              ip-phish.eml        VSPAM_PHISHING
 expect "envelope sender, malware"             env-malware.eml     VSPAM_MALWARE
 expect "From header domain, botnet"           hdr-botnet.eml      VSPAM_BOTNET
 expect "tor is context, not a verdict"        tor.eml             VSPAM_TOR VSPAM_SPAM
@@ -242,6 +243,27 @@ if [ "$w" = "2.0" ]; then
   ok "phishing weight is 2.0"
 else
   bad "phishing weight was ${w:-none}, wanted 2.0"
+fi
+
+# The fixture lists these addresses, so a lookup would also fire a rule.
+expect "connecting IPv4 is not a listing"     ip4-client.eml      -
+expect "connecting IPv6 is not a listing"     ip6-client.eml      -
+expect "IPv4 link is not a listing"           ip4-link.eml        -
+expect "address literal as sender domain"     ip4-literal.eml     -
+
+# What was really asked. The first check proves the log records queries, so
+# the second cannot pass on an empty log.
+queries="$(docker logs "$DNS" 2>&1 | sed -n 's/.*"[A-Z]* IN \([^ ]*\)\.dnsbl\.vspam\.org\. .*/\1/p' | sort -u)"
+if grep -qx 'phish\.example\.net' <<<"$queries"; then
+  ok "domain queries reach the zone"
+else
+  bad "no domain query in the DNS log"
+fi
+ips="$(grep -E '^([0-9]+\.){3}[0-9]+$|^([0-9a-f]\.){31}[0-9a-f]$|[[]|:' <<<"$queries" || true)"
+if [ -z "$ips" ]; then
+  ok "no IP address was asked"
+else
+  bad "IP addresses were asked: $(tr '\n' ' ' <<<"$ips")"
 fi
 
 # --- sa-update channel ------------------------------------------------------

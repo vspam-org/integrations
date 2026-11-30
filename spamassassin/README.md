@@ -1,17 +1,20 @@
 # vspam.org for SpamAssassin
 
-A rule package that checks three surfaces against `dnsbl.vspam.org` and scores
+A rule package that checks two surfaces against `dnsbl.vspam.org` and scores
 one rule per threat category:
 
 | Surface | Plugin | What is asked |
 |---|---|---|
-| Connecting IP | DNSEval | the last external relay, reversed quads |
 | Hostnames in the body | URIDNSBL | the **exact host**, not the registered domain |
 | Sender domain | AskDNS | envelope sender *and* From header |
 
-The existing three-line `check_rbl` snippet on
-[vspam.org/integrations](https://vspam.org/integrations) checks only the
-connecting IP and scores every listing the same. This does more, and says why.
+The zone lists domains and hosts, not IP addresses, so no rule asks for the
+connecting IP, for a link to a bare address, or for an address literal. If you
+added a `check_rbl` rule for `dnsbl.vspam.org` by hand, remove it.
+
+The short snippet on [vspam.org/integrations](https://vspam.org/integrations)
+asks for links and the envelope sender and scores every listing the same. This
+does more, and says why.
 
 ## Install
 
@@ -99,9 +102,8 @@ exactly what would have happened before it affects delivery.
 ### One category, one score
 
 Every DNS lookup is a private `__VSPAM_*` rule with no score of its own. Only
-the metas at the bottom score. A message whose sender domain, connecting IP and
-body link are all listed as phishing scores `VSPAM_PHISHING` once, not three
-times.
+the metas at the bottom score. A message whose sender domain and body link are
+both listed as phishing scores `VSPAM_PHISHING` once, not twice.
 
 `VSPAM_SENDER_AND_URI` is the exception, and is meant to stack: two independent
 surfaces agreeing is worth more than either alone. Forging a sender domain is
@@ -115,6 +117,9 @@ to its registered domain before querying, so a listing for
 `bad-user.github.io` would be asked as `github.io` — which is not what is
 listed, and would be a false positive against an entire platform if it ever
 were. If you edit these rules, keep `notrim`.
+
+They also carry `tflags domains_only`. Without it a link to a bare IP address
+is asked in reversed form, which the zone never answers.
 
 ## Tuning
 
@@ -135,7 +140,8 @@ To keep the rules but stop the lookups entirely, `score` every rule 0, or set
 spamassassin --lint
 grep -c '^meta *VSPAM' /etc/spamassassin/20_vspam.cf   # 7 scored rules
 
-dig +short 2.113.0.203.dnsbl.vspam.org                 # your own listing check
+dig +short test.dnsbl.vspam.org                        # 127.0.0.2, a permanent test entry
+dig invalid.dnsbl.vspam.org | grep status              # NXDOMAIN, never listed
 ```
 
 Then run a message through and look at `X-Spam-Status` for `VSPAM_`.

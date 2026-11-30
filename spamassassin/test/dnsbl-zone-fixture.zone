@@ -1,7 +1,6 @@
 ; A stand-in for dnsbl.vspam.org, served by CoreDNS during the tests so the
-; rules can be exercised without querying the real zone.
-;
-; RHSBL entries are the host itself; IP entries are the reversed quads.
+; rules can be exercised without querying the real zone. Used by the
+; SpamAssassin and the Rspamd suites.
 $ORIGIN dnsbl.vspam.org.
 $TTL 60
 @   IN SOA ns.dnsbl.vspam.org. hostmaster.dnsbl.vspam.org. ( 1 60 60 60 60 )
@@ -21,6 +20,10 @@ weird.example.net    IN A 127.0.0.7
 ; instead and this stops matching -- which is the regression to catch.
 evil-user.shared.example.net IN A 127.0.0.2
 
-; Reversed quads: 203.0.113.66 and 203.0.113.2
+; The real zone lists no IP addresses. These are here so that a rule which
+; asks for one fires, and the tests notice: 203.0.113.66, 203.0.113.2 and
+; 2001:db8::66 in reversed form, and 203.0.113.2 as a sender domain.
 66.113.0.203 IN A 127.0.0.5
 2.113.0.203  IN A 127.0.0.2
+203.0.113.2  IN A 127.0.0.2
+6.6.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2 IN A 127.0.0.2

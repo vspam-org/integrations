@@ -3,56 +3,23 @@
 # Install to /etc/spamassassin/20_vspam.cf, or let sa-update keep it current:
 #   https://github.com/vspam-org/integrations/tree/main/spamassassin
 #
-# Three surfaces are checked against dnsbl.vspam.org, each on its own:
+# Two surfaces are checked against dnsbl.vspam.org, each on its own:
 #
-#   the connecting IP        DNSEval, last external relay
 #   hostnames in the body    URIDNSBL, exact host
 #   the sender's domain      AskDNS, envelope and From header
 #
 # Every DNS lookup is a private __VSPAM_* rule with no score. Only the meta
 # rules at the bottom score, so a message listed on two surfaces at once is
-# counted once rather than three times.
+# counted once rather than twice.
+#
+# The zone lists domains and hosts, not IP addresses, so no address is asked:
+# not the connecting one, not one used as the host of a link, and not an
+# address literal in a sender. AskDNS cannot filter the malformed sender
+# user@192.0.2.1; it is asked as it stands and nothing lists that name.
 #
 # Return codes follow the published zone:
 #   127.0.0.2 phishing   127.0.0.3 malware   127.0.0.4 botnet
 #   127.0.0.5 spam       127.0.0.6 tor       127.0.0.7 threat
-
-###########################################################################
-# Connecting IP
-###########################################################################
-
-ifplugin Mail::SpamAssassin::Plugin::DNSEval
-
-header   __VSPAM_IP           eval:check_rbl('vspam-lastexternal', 'dnsbl.vspam.org.')
-describe __VSPAM_IP           Connecting IP listed on vspam.org
-tflags   __VSPAM_IP           net
-reuse    __VSPAM_IP
-
-header   __VSPAM_IP_PHISHING  eval:check_rbl_sub('vspam-lastexternal', '127.0.0.2')
-tflags   __VSPAM_IP_PHISHING  net
-reuse    __VSPAM_IP_PHISHING
-
-header   __VSPAM_IP_MALWARE   eval:check_rbl_sub('vspam-lastexternal', '127.0.0.3')
-tflags   __VSPAM_IP_MALWARE   net
-reuse    __VSPAM_IP_MALWARE
-
-header   __VSPAM_IP_BOTNET    eval:check_rbl_sub('vspam-lastexternal', '127.0.0.4')
-tflags   __VSPAM_IP_BOTNET    net
-reuse    __VSPAM_IP_BOTNET
-
-header   __VSPAM_IP_SPAM      eval:check_rbl_sub('vspam-lastexternal', '127.0.0.5')
-tflags   __VSPAM_IP_SPAM      net
-reuse    __VSPAM_IP_SPAM
-
-header   __VSPAM_IP_TOR       eval:check_rbl_sub('vspam-lastexternal', '127.0.0.6')
-tflags   __VSPAM_IP_TOR       net
-reuse    __VSPAM_IP_TOR
-
-header   __VSPAM_IP_THREAT    eval:check_rbl_sub('vspam-lastexternal', '127.0.0.7')
-tflags   __VSPAM_IP_THREAT    net
-reuse    __VSPAM_IP_THREAT
-
-endif # Mail::SpamAssassin::Plugin::DNSEval
 
 ###########################################################################
 # Hostnames found in the message body
@@ -61,33 +28,36 @@ endif # Mail::SpamAssassin::Plugin::DNSEval
 # registered domain before querying, so a listing for bad-user.github.io
 # would be asked as github.io — which is not what is listed, and would be a
 # false positive against the whole platform if it ever were.
+#
+# tflags domains_only is required as well. Without it a link to a bare IP
+# address is asked in reversed form.
 ###########################################################################
 
 ifplugin Mail::SpamAssassin::Plugin::URIDNSBL
 
 urirhssub __VSPAM_URI_PHISHING dnsbl.vspam.org. A 127.0.0.2
 body      __VSPAM_URI_PHISHING eval:check_uridnsbl('__VSPAM_URI_PHISHING')
-tflags    __VSPAM_URI_PHISHING net notrim
+tflags    __VSPAM_URI_PHISHING net notrim domains_only
 
 urirhssub __VSPAM_URI_MALWARE  dnsbl.vspam.org. A 127.0.0.3
 body      __VSPAM_URI_MALWARE  eval:check_uridnsbl('__VSPAM_URI_MALWARE')
-tflags    __VSPAM_URI_MALWARE  net notrim
+tflags    __VSPAM_URI_MALWARE  net notrim domains_only
 
 urirhssub __VSPAM_URI_BOTNET   dnsbl.vspam.org. A 127.0.0.4
 body      __VSPAM_URI_BOTNET   eval:check_uridnsbl('__VSPAM_URI_BOTNET')
-tflags    __VSPAM_URI_BOTNET   net notrim
+tflags    __VSPAM_URI_BOTNET   net notrim domains_only
 
 urirhssub __VSPAM_URI_SPAM     dnsbl.vspam.org. A 127.0.0.5
 body      __VSPAM_URI_SPAM     eval:check_uridnsbl('__VSPAM_URI_SPAM')
-tflags    __VSPAM_URI_SPAM     net notrim
+tflags    __VSPAM_URI_SPAM     net notrim domains_only
 
 urirhssub __VSPAM_URI_TOR      dnsbl.vspam.org. A 127.0.0.6
 body      __VSPAM_URI_TOR      eval:check_uridnsbl('__VSPAM_URI_TOR')
-tflags    __VSPAM_URI_TOR      net notrim
+tflags    __VSPAM_URI_TOR      net notrim domains_only
 
 urirhssub __VSPAM_URI_THREAT   dnsbl.vspam.org. A 127.0.0.7
 body      __VSPAM_URI_THREAT   eval:check_uridnsbl('__VSPAM_URI_THREAT')
-tflags    __VSPAM_URI_THREAT   net notrim
+tflags    __VSPAM_URI_THREAT   net notrim domains_only
 
 endif # Mail::SpamAssassin::Plugin::URIDNSBL
 
@@ -146,34 +116,34 @@ endif # Mail::SpamAssassin::Plugin::AskDNS
 # X-Spam-Status so you can see exactly what would have happened.
 ###########################################################################
 
-meta     VSPAM_PHISHING  (__VSPAM_IP_PHISHING || __VSPAM_URI_PHISHING || __VSPAM_ENV_PHISHING || __VSPAM_HDR_PHISHING)
+meta     VSPAM_PHISHING  (__VSPAM_URI_PHISHING || __VSPAM_ENV_PHISHING || __VSPAM_HDR_PHISHING)
 describe VSPAM_PHISHING  Listed on vspam.org as phishing
 tflags   VSPAM_PHISHING  net
 score    VSPAM_PHISHING  2.0
 
-meta     VSPAM_MALWARE   (__VSPAM_IP_MALWARE || __VSPAM_URI_MALWARE || __VSPAM_ENV_MALWARE || __VSPAM_HDR_MALWARE)
+meta     VSPAM_MALWARE   (__VSPAM_URI_MALWARE || __VSPAM_ENV_MALWARE || __VSPAM_HDR_MALWARE)
 describe VSPAM_MALWARE   Listed on vspam.org as malware distribution
 tflags   VSPAM_MALWARE   net
 score    VSPAM_MALWARE   2.0
 
-meta     VSPAM_BOTNET    (__VSPAM_IP_BOTNET || __VSPAM_URI_BOTNET || __VSPAM_ENV_BOTNET || __VSPAM_HDR_BOTNET)
+meta     VSPAM_BOTNET    (__VSPAM_URI_BOTNET || __VSPAM_ENV_BOTNET || __VSPAM_HDR_BOTNET)
 describe VSPAM_BOTNET    Listed on vspam.org as botnet command and control
 tflags   VSPAM_BOTNET    net
 score    VSPAM_BOTNET    1.7
 
-meta     VSPAM_SPAM      (__VSPAM_IP_SPAM || __VSPAM_URI_SPAM || __VSPAM_ENV_SPAM || __VSPAM_HDR_SPAM)
+meta     VSPAM_SPAM      (__VSPAM_URI_SPAM || __VSPAM_ENV_SPAM || __VSPAM_HDR_SPAM)
 describe VSPAM_SPAM      Listed on vspam.org as a spam source
 tflags   VSPAM_SPAM      net
 score    VSPAM_SPAM      1.0
 
-meta     VSPAM_THREAT    (__VSPAM_IP_THREAT || __VSPAM_URI_THREAT || __VSPAM_ENV_THREAT || __VSPAM_HDR_THREAT)
+meta     VSPAM_THREAT    (__VSPAM_URI_THREAT || __VSPAM_ENV_THREAT || __VSPAM_HDR_THREAT)
 describe VSPAM_THREAT    Listed on vspam.org as an aggregated threat indicator
 tflags   VSPAM_THREAT    net
 score    VSPAM_THREAT    0.7
 
 # Tor exit nodes are not evidence of abuse on their own; plenty of legitimate
 # mail leaves through one. Context, at a weight that says so.
-meta     VSPAM_TOR       (__VSPAM_IP_TOR || __VSPAM_URI_TOR || __VSPAM_ENV_TOR || __VSPAM_HDR_TOR)
+meta     VSPAM_TOR       (__VSPAM_URI_TOR || __VSPAM_ENV_TOR || __VSPAM_HDR_TOR)
 describe VSPAM_TOR       Listed on vspam.org as a Tor exit node
 tflags   VSPAM_TOR       net
 score    VSPAM_TOR       0.2
