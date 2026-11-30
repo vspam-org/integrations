@@ -67,7 +67,7 @@ The ones you are likely to set:
 | `vspam_agent_configure_postfix` | `false` | See above |
 | `vspam_agent_version` | `latest` | Pin a version on a fleet you roll forward deliberately |
 | `vspam_agent_http_enabled` | `true` | The check API — Exim, OpenSMTPD, Rspamd, scripts, monitoring |
-| `vspam_agent_dnsbl_enabled` | `true` | Answer from DNS as well as the API |
+| `vspam_agent_dnsbl_enabled` | `true` | Ask the DNSBL about domains, as well as the API |
 | `vspam_agent_extra_config` | `{}` | Passed through to `agent.yml` verbatim, for a key newer than this role |
 
 ### The API key

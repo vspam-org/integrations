@@ -12,8 +12,8 @@ Docker — not a mock. If you change something, run it.
 
 ## Start here: you may not need any of this
 
-The DNSBL path needs nothing installed and works with whatever already does RBL
-lookups:
+The DNSBL path needs nothing installed and works with whatever already does
+domain (RHSBL) lookups:
 
 ```conf
 # Postfix, /etc/postfix/main.cf
@@ -21,24 +21,46 @@ smtpd_recipient_restrictions =
     permit_mynetworks,
     permit_sasl_authenticated,
     reject_unauth_destination,
-    reject_rbl_client dnsbl.vspam.org
+    warn_if_reject reject_rhsbl_sender dnsbl.vspam.org
 ```
+
+`reject_rhsbl_sender` asks for the domain of the envelope sender.
+`warn_if_reject` in front of it means nothing is refused: Postfix logs a
+`reject_warning` line for each message it would have rejected and goes on to
+the next restriction. Read those lines for a week first:
 
 ```bash
-dig +short 19.72.234.185.dnsbl.vspam.org
-# 127.0.0.2 means listed as phishing; no answer means not listed
+grep 'reject_warning.*dnsbl.vspam.org' /var/log/mail.log
 ```
 
-Zones answer `127.0.0.2` phishing, `.3` malware, `.4` botnet C2, `.5` spam,
-`.6` Tor exit, `.7` aggregated. Matching anywhere in `127.0.0.0/8` treats every
-listing alike, which is the safe default.
+Postfix cannot score; it rejects or it does not. If the warnings are all mail
+you would refuse, drop `warn_if_reject` and name the codes you are refusing,
+for example `reject_rhsbl_sender dnsbl.vspam.org=127.0.0.[2..4]`. Without
+`=...` every code is refused alike. Better, let a filter that scores do it: the
+SpamAssassin and Rspamd configurations below.
+
+**The zone lists domains and hosts, not IP addresses.** Do not use it with
+`reject_rbl_client`, `postscreen_dnsbl_sites` or any other connecting-IP check.
+
+```bash
+dig +short test.dnsbl.vspam.org       # permanent test entry: 127.0.0.2
+dig invalid.dnsbl.vspam.org | grep status   # never listed: NXDOMAIN
+```
+
+To check a domain, put it in front of the zone name:
+`dig +short example.com.dnsbl.vspam.org`. No answer means not listed.
+
+The code says why a name is listed: `127.0.0.2` phishing, `.3` malware, `.4`
+botnet C2, `.5` spam, `.6` Tor exit, `.7` aggregated. Add a score per code
+rather than rejecting on any answer. `.6` and `.7` are context, and one list
+should rarely be the only reason a message is refused.
 
 ## What each integration adds
 
-| | What it gives you that the DNSBL cannot | Install |
+| | What it adds to the sender-domain check above | Install |
 |---|---|---|
-| **[rspamd/](rspamd/)** | **Every URL in the message body**, a symbol per category, and the suspicious-but-not-listed verdict a DNS return code cannot express | 1 file, or the agent too |
-| **[spamassassin/](spamassassin/)** | Three lookup surfaces and seven scored metas, kept current by a signed `sa-update` channel | `sa-update --channel` |
+| **[rspamd/](rspamd/)** | **The URLs in the message body**, a symbol per category, and the suspicious-but-not-listed verdict a DNS return code cannot express | 1 file, or the agent too |
+| **[spamassassin/](spamassassin/)** | Links and sender domains, seven scored metas, kept current by a signed `sa-update` channel | `sa-update --channel` |
 | **[ansible/](ansible/)** | The agent across a fleet, with a Postfix failure mode that lets mail through | one playbook |
 | **[mailcow/](mailcow/)** | Compose override plus an rspamd drop-in | 2 files |
 
