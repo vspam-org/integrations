@@ -14,8 +14,9 @@
 #
 # The zone lists domains and hosts, not IP addresses, so no address is asked:
 # not the connecting one, not one used as the host of a link, and not an
-# address literal in a sender. AskDNS cannot filter the malformed sender
-# user@192.0.2.1; it is asked as it stands and nothing lists that name.
+# address literal in a sender. AskDNS cannot hold back the malformed sender
+# user@192.0.2.1, which is asked as written; __VSPAM_*_NUMERIC below keeps any
+# answer to it from scoring.
 #
 # Return codes follow the published zone:
 #   127.0.0.2 phishing   127.0.0.3 malware   127.0.0.4 botnet
@@ -99,6 +100,11 @@ tflags __VSPAM_HDR_THREAT   net
 
 endif # Mail::SpamAssassin::Plugin::AskDNS
 
+# Written as it stands, a numeric sender domain is the lookup name of some other
+# address, so an answer would not be about the sender.
+header __VSPAM_ENV_NUMERIC EnvelopeFrom =~ /\@[\d.]+>?\s*$/
+header __VSPAM_HDR_NUMERIC From:addr =~ /\@[\d.]+$/
+
 ###########################################################################
 # Scored rules
 #
@@ -116,34 +122,34 @@ endif # Mail::SpamAssassin::Plugin::AskDNS
 # X-Spam-Status so you can see exactly what would have happened.
 ###########################################################################
 
-meta     VSPAM_PHISHING  (__VSPAM_URI_PHISHING || __VSPAM_ENV_PHISHING || __VSPAM_HDR_PHISHING)
+meta     VSPAM_PHISHING  (__VSPAM_URI_PHISHING || (__VSPAM_ENV_PHISHING && !__VSPAM_ENV_NUMERIC) || (__VSPAM_HDR_PHISHING && !__VSPAM_HDR_NUMERIC))
 describe VSPAM_PHISHING  Listed on vspam.org as phishing
 tflags   VSPAM_PHISHING  net
 score    VSPAM_PHISHING  2.0
 
-meta     VSPAM_MALWARE   (__VSPAM_URI_MALWARE || __VSPAM_ENV_MALWARE || __VSPAM_HDR_MALWARE)
+meta     VSPAM_MALWARE   (__VSPAM_URI_MALWARE || (__VSPAM_ENV_MALWARE && !__VSPAM_ENV_NUMERIC) || (__VSPAM_HDR_MALWARE && !__VSPAM_HDR_NUMERIC))
 describe VSPAM_MALWARE   Listed on vspam.org as malware distribution
 tflags   VSPAM_MALWARE   net
 score    VSPAM_MALWARE   2.0
 
-meta     VSPAM_BOTNET    (__VSPAM_URI_BOTNET || __VSPAM_ENV_BOTNET || __VSPAM_HDR_BOTNET)
+meta     VSPAM_BOTNET    (__VSPAM_URI_BOTNET || (__VSPAM_ENV_BOTNET && !__VSPAM_ENV_NUMERIC) || (__VSPAM_HDR_BOTNET && !__VSPAM_HDR_NUMERIC))
 describe VSPAM_BOTNET    Listed on vspam.org as botnet command and control
 tflags   VSPAM_BOTNET    net
 score    VSPAM_BOTNET    1.7
 
-meta     VSPAM_SPAM      (__VSPAM_URI_SPAM || __VSPAM_ENV_SPAM || __VSPAM_HDR_SPAM)
+meta     VSPAM_SPAM      (__VSPAM_URI_SPAM || (__VSPAM_ENV_SPAM && !__VSPAM_ENV_NUMERIC) || (__VSPAM_HDR_SPAM && !__VSPAM_HDR_NUMERIC))
 describe VSPAM_SPAM      Listed on vspam.org as a spam source
 tflags   VSPAM_SPAM      net
 score    VSPAM_SPAM      1.0
 
-meta     VSPAM_THREAT    (__VSPAM_URI_THREAT || __VSPAM_ENV_THREAT || __VSPAM_HDR_THREAT)
+meta     VSPAM_THREAT    (__VSPAM_URI_THREAT || (__VSPAM_ENV_THREAT && !__VSPAM_ENV_NUMERIC) || (__VSPAM_HDR_THREAT && !__VSPAM_HDR_NUMERIC))
 describe VSPAM_THREAT    Listed on vspam.org as an aggregated threat indicator
 tflags   VSPAM_THREAT    net
 score    VSPAM_THREAT    0.7
 
 # Tor exit nodes are not evidence of abuse on their own; plenty of legitimate
 # mail leaves through one. Context, at a weight that says so.
-meta     VSPAM_TOR       (__VSPAM_URI_TOR || __VSPAM_ENV_TOR || __VSPAM_HDR_TOR)
+meta     VSPAM_TOR       (__VSPAM_URI_TOR || (__VSPAM_ENV_TOR && !__VSPAM_ENV_NUMERIC) || (__VSPAM_HDR_TOR && !__VSPAM_HDR_NUMERIC))
 describe VSPAM_TOR       Listed on vspam.org as a Tor exit node
 tflags   VSPAM_TOR       net
 score    VSPAM_TOR       0.2
@@ -151,7 +157,7 @@ score    VSPAM_TOR       0.2
 # Two independent surfaces agreeing is worth more than either alone: the
 # sender's domain is listed *and* a link in the body is listed. Forging one
 # is routine, forging both means the message is what it looks like.
-meta   __VSPAM_SENDER_ANY (__VSPAM_ENV_PHISHING || __VSPAM_ENV_MALWARE || __VSPAM_ENV_BOTNET || __VSPAM_ENV_SPAM || __VSPAM_ENV_THREAT || __VSPAM_HDR_PHISHING || __VSPAM_HDR_MALWARE || __VSPAM_HDR_BOTNET || __VSPAM_HDR_SPAM || __VSPAM_HDR_THREAT)
+meta   __VSPAM_SENDER_ANY (((__VSPAM_ENV_PHISHING || __VSPAM_ENV_MALWARE || __VSPAM_ENV_BOTNET || __VSPAM_ENV_SPAM || __VSPAM_ENV_THREAT) && !__VSPAM_ENV_NUMERIC) || ((__VSPAM_HDR_PHISHING || __VSPAM_HDR_MALWARE || __VSPAM_HDR_BOTNET || __VSPAM_HDR_SPAM || __VSPAM_HDR_THREAT) && !__VSPAM_HDR_NUMERIC))
 tflags __VSPAM_SENDER_ANY net
 
 meta   __VSPAM_URI_ANY    (__VSPAM_URI_PHISHING || __VSPAM_URI_MALWARE || __VSPAM_URI_BOTNET || __VSPAM_URI_SPAM || __VSPAM_URI_THREAT)

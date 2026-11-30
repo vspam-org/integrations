@@ -74,6 +74,8 @@ write_msg clean.eml         clean.example.org   clean.example.org   198.51.100.7
 write_msg ip4-client.eml    clean.example.org   clean.example.org   203.0.113.66 "$CLEAN_LINK"
 write_msg ip6-client.eml    clean.example.org   clean.example.org   IPv6:2001:db8::66 "$CLEAN_LINK"
 write_msg ip4-link.eml      clean.example.org   clean.example.org   198.51.100.7 "http://203.0.113.66/login"
+write_msg ip4-sender.eml    203.0.113.2         203.0.113.2         198.51.100.7 "$CLEAN_LINK"
+write_msg numeric-env.eml   203.0.113.2         botnet.example.net  198.51.100.7 "$CLEAN_LINK"
 write_msg ip4-literal.eml   "[203.0.113.2]"     "[203.0.113.2]"     198.51.100.7 "$CLEAN_LINK"
 write_msg env-malware.eml   malware.example.net clean.example.org   198.51.100.7 "$CLEAN_LINK"
 write_msg hdr-botnet.eml    clean.example.org   botnet.example.net  198.51.100.7 "$CLEAN_LINK"
@@ -249,6 +251,8 @@ fi
 expect "connecting IPv4 is not a listing"     ip4-client.eml      -
 expect "connecting IPv6 is not a listing"     ip6-client.eml      -
 expect "IPv4 link is not a listing"           ip4-link.eml        -
+expect "bare IP as sender domain"             ip4-sender.eml      -
+expect "numeric envelope does not hide From"  numeric-env.eml     VSPAM_BOTNET VSPAM_PHISHING
 expect "address literal as sender domain"     ip4-literal.eml     -
 
 # What was really asked. The first check proves the log records queries, so
@@ -259,7 +263,10 @@ if grep -qx 'phish\.example\.net' <<<"$queries"; then
 else
   bad "no domain query in the DNS log"
 fi
-ips="$(grep -E '^([0-9]+\.){3}[0-9]+$|^([0-9a-f]\.){31}[0-9a-f]$|[[]|:' <<<"$queries" || true)"
+# 203.0.113.2, as written and not reversed, is the malformed sender above:
+# AskDNS has no way to hold it back, and the rules ignore the answer.
+ips="$(grep -E '^([0-9]+\.){3}[0-9]+$|^([0-9a-f]\.){31}[0-9a-f]$|[[]|:' <<<"$queries" \
+  | grep -vxF "203.0.113.2" || true)"
 if [ -z "$ips" ]; then
   ok "no IP address was asked"
 else
