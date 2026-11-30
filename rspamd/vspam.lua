@@ -10,9 +10,9 @@ with no local.d/vspam.conf present; that file only overrides them.
 Two transports, in this order:
 
   1. The local vspam-agent on 127.0.0.1:10046. One POST per message covers
-     the sender domain, the connecting IP and every URL at once, answered
-     from the agent's BoltDB cache, and what this server saw is fed back to
-     the pool automatically.
+     the sender domain and every URL at once, answered from the agent's
+     BoltDB cache, and what this server saw is fed back to the pool
+     automatically.
 
   2. The public API, if no agent answers. One GET per indicator, and only a
      SHA-256 of the indicator crosses the network -- the domain itself never
@@ -46,7 +46,7 @@ local settings = {
 
   -- What to look up
   check_sender_domain = true,
-  check_client_ip = true,
+  check_client_ip = false,
   check_urls = true,
   max_urls = 10,
 

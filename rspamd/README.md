@@ -14,7 +14,7 @@ agent, or the public API.
 |---|---|---|
 | Sender domain, envelope | yes | yes |
 | Sender domain, From header | yes | when there is no envelope sender |
-| **Connecting IP** | no, the zone lists no addresses | yes |
+| Connecting IP | no, the zone lists no addresses | off by default, API only |
 | **URLs in the message body** | one host per registered domain | up to `max_urls` hosts |
 | Separate symbol per category | yes | yes |
 | **Suspicious-but-not-listed verdict** | no | `VSPAM_SUSPICIOUS` |
@@ -126,7 +126,7 @@ However many indicators are listed, the module inserts one. Which one differs
 slightly by transport, and it is worth knowing which you are reading:
 
 - **Agent:** answers with the first listing it finds, walking sender domain →
-  connecting IP → URLs, and stops there. One request, no wasted lookups.
+  URLs, and stops there. It does not check the connecting IP. One request, no wasted lookups.
 - **API fallback:** checks every indicator, then reports the strongest.
 
 So a message whose sender is a known spam source *and* whose link is a known
@@ -141,8 +141,8 @@ Run the module **or** the DNSBL, not both — the same finding would score twice
 Use the DNSBL if you want the shortest possible setup: copy
 `../mailcow/rspamd/vspam.conf` to `local.d/rbl.conf` and merge
 `../mailcow/scores.conf` into `local.d/groups.conf`. Without the second file
-the symbols appear with no weight. Use the module if you want the connecting IP
-checked, the suspicious verdict, or the agent's cache and reporting.
+the symbols appear with no weight. Use the module if you want the suspicious
+verdict, or the agent's cache and reporting.
 
 The DNSBL rule asks for the hosts of links and for the domains of the envelope
 sender and the From header. The zone lists domains and hosts, not IP addresses,

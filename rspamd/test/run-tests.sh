@@ -207,7 +207,7 @@ check "spam sender"                          "$(scan spam-sender.eml)"        VS
 check "tor sender"                           "$(scan tor-sender.eml)"         VSPAM_TOR
 check "unknown category folds to threat"     "$(scan unknowncat-sender.eml)"  VSPAM_THREAT
 check "scored but unlisted is suspicious"    "$(scan suspicious-sender.eml)"  VSPAM_SUSPICIOUS VSPAM_PHISHING
-check "listed IP via client_ip"              "$(scan clean.eml 203.0.113.66)" VSPAM_SPAM
+check "connecting IP is not checked"         "$(scan clean.eml 203.0.113.66)" - VSPAM_
 check "agent path never reports failure"     "$(scan phishing-sender.eml)"    - VSPAM_FAIL
 
 a_out="$(scan phishing-sender.eml)"
@@ -219,7 +219,7 @@ else
 fi
 
 # Sender and link both listed, under different categories. The agent answers
-# with the first listing it finds walking sender -> IP -> URL, so the sender's
+# with the first listing it finds walking sender -> URL, so the sender's
 # category is the one reported. One symbol either way, never both.
 m_out="$(scan mixed.eml)"
 check "agent reports the first listed indicator" "$m_out" VSPAM_SPAM VSPAM_PHISHING
