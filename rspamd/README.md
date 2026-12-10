@@ -1,8 +1,9 @@
 # vspam.org for Rspamd
 
-A native Rspamd module. It checks the envelope sender's domain, the connecting
-IP and every URL in the body against vspam.org, and inserts one weighted symbol
-per message describing what was found.
+A native Rspamd module. It checks the envelope sender's domain (the From
+header's, when the envelope sender is null) and every URL in the body against
+vspam.org, and inserts one weighted symbol per message describing what was
+found.
 
 There is also a DNSBL-only path that needs no module at all — see
 [Which path](#which-path) below. The module does not use DNS: it asks the local
