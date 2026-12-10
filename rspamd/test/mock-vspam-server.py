@@ -202,6 +202,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "invalid JSON body"})
             return
 
+        # The agent decodes urls into a list of strings; anything else is a
+        # decode error there, so it is one here too.
+        urls = req.get("urls")
+        if urls is not None and not (
+            isinstance(urls, list) and all(isinstance(u, str) for u in urls)
+        ):
+            self._send(400, {"error": "invalid JSON body"})
+            return
+
         # Same order the agent walks: sender domain, client IP, then URLs.
         candidates = []
         if req.get("sender_domain"):

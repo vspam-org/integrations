@@ -195,10 +195,18 @@ local function collect_iocs(task)
   end
 
   if settings.check_sender_domain then
-    local from = task:get_from('smtp') or task:get_from('mime')
-    if from and from[1] and from[1].domain then
-      add('domain', from[1].domain)
+    -- A null envelope sender (a bounce, or mail dressed up as one) still
+    -- returns an address, with an empty domain. The From header's domain is
+    -- then the one to check: it is what the reader sees.
+    local domain
+    for _, kind in ipairs({ 'smtp', 'mime' }) do
+      local from = task:get_from(kind)
+      if from and from[1] and from[1].domain and from[1].domain ~= '' then
+        domain = from[1].domain
+        break
+      end
     end
+    add('domain', domain)
   end
 
   if settings.check_urls then

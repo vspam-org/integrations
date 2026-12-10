@@ -6,13 +6,15 @@
 #   ./run-tests.sh              full run
 #   KEEP=1 ./run-tests.sh       leave the containers up afterwards for poking
 #
-# Five scenarios, each a config change plus an Rspamd restart:
+# Six scenarios, each a config change plus an Rspamd restart:
 #   A  agent answers            -> symbols come from the agent
 #   B  agent refused, API up    -> symbols come from the hash lookup
 #   C  both unreachable         -> VSPAM_FAIL, and the message still passes
 #   D  agent in cooldown        -> VSPAM_FAIL is still reported
 #   E  DNSBL rule, no module    -> symbols come from DNS, with CoreDNS standing
 #                                  in for dnsbl.vspam.org, and no IP is asked
+#   F  agent only, no fallback  -> a sender with no links, and a null sender,
+#                                  are still checked
 
 set -euo pipefail
 
@@ -286,6 +288,37 @@ scan phishing-sender.eml >/dev/null
 # Second scan takes the cooldown path, which must still report the outage.
 d_out="$(scan phishing-sender.eml)"
 check "cooldown still reports the outage" "$d_out" VSPAM_FAIL VSPAM_PHISHING
+
+# --- scenario F: agent only, edge-case envelopes ----------------------------
+#
+# No API fallback, so any request the agent rejects shows up as VSPAM_FAIL
+# instead of being quietly answered by the hash lookup.
+
+cat >"$WORK/msg/no-link.eml" <<EOF
+From: Sender <sender@phish.example.net>
+To: Recipient <rcpt@example.org>
+Subject: vspam module test
+Message-ID: <no-link@phish.example.net>
+Date: Mon, 26 Aug 2026 12:00:00 +0000
+Content-Type: text/plain; charset=us-ascii
+
+No links in this one.
+EOF
+
+echo "scenario F: agent only, no fallback"
+write_config "http://$MOCK:10046" "http://127.0.0.1:9" false 0
+start_rspamd
+# The envelope domain differs from the From header's, so this also shows the
+# envelope comes first when it has one.
+f_out="$(scan no-link.eml 203.0.113.5 sender@malware.example.net)"
+check "sender with no links is checked"       "$f_out" VSPAM_MALWARE VSPAM_FAIL
+check "envelope sender comes before From"     "$f_out" - VSPAM_PHISHING
+# A null envelope sender (a bounce, or mail dressed up as one) has no domain
+# to check, so the From header's domain, the one the reader sees, is used.
+f_out="$(scan phishing-sender.eml 203.0.113.5 '<>')"
+check "null sender falls back to From header" "$f_out" VSPAM_PHISHING VSPAM_FAIL
+f_out="$(scan no-link.eml 203.0.113.5 '<>')"
+check "null sender with no links is checked"  "$f_out" VSPAM_PHISHING VSPAM_FAIL
 
 # --- scenario E: the DNSBL rule ---------------------------------------------
 #
